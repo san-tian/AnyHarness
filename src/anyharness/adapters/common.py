@@ -765,6 +765,17 @@ class BaseAdapter:
         else:
             fwd_body = self._anthropic_body_from_hub(body, translated, tools_schema)
         fwd_body["stream"] = want_stream
+        # Inject thinking.display=summarized: Bedrock-backed gateways (lsai)
+        # default to "omitted", which returns the thinking block with a signature
+        # but an EMPTY plaintext (the reasoning text is dropped). CC asks for
+        # adaptive thinking but does not set display, so we override it here so
+        # the plaintext reasoning_content is actually captured. Mirrors
+        # cc_log_proxy's -thinking-display summarized.
+        thinking = fwd_body.get("thinking")
+        if isinstance(thinking, dict):
+            thinking["display"] = "summarized"
+        elif fwd_body.get("thinking") is None and isinstance(fwd_body.get("messages"), list):
+            fwd_body["thinking"] = {"type": "adaptive", "display": "summarized"}
         timeout = aiohttp.ClientTimeout(total=None, sock_read=900)
         finish_reason = "stop"
         text = ""
