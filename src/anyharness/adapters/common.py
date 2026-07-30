@@ -29,8 +29,16 @@ from aiohttp import web
 from anyharness.parsing import parse_model_output
 from anyharness.trajectory import MASK_LOGPROB, TopkLogprobs, TrajectoryManager, TurnRecord
 
-
 __all__ = ["TurnRecord"]
+
+# anthropic-beta flags Claude Code sends that Bedrock-backed gateways (lsai)
+# reject wholesale (one bad flag -> 400 for the whole request). Measured
+# 2026-07-30; the other flags CC sends are accepted. Add entries as new 400s
+# surface against a given upstream.
+_BETA_DENYLIST: set[str] = {
+    "prompt-caching-scope-2026-01-05",
+    "advanced-tool-use-2025-11-20",
+}
 
 
 @dataclasses.dataclass
@@ -1461,6 +1469,15 @@ class BaseAdapter:
                 for k, v in request.headers.items()
                 if k.lower() in ("authorization", "x-api-key", "x-goog-api-key", "anthropic-version")
             }
+            # Capture and sanitize anthropic-beta: Claude Code sends flags the
+            # upstream gateway rejects wholesale (one bad flag -> 400 for the
+            # whole request). Forward only accepted flags; drop the denylist.
+            beta = request.headers.get("anthropic-beta")
+            if beta:
+                kept = [f.strip() for f in beta.split(",")
+                        if f.strip() and f.strip() not in _BETA_DENYLIST]
+                if kept:
+                    self._inbound_auth["anthropic-beta"] = ",".join(kept)
             # messages-mode forwards the body verbatim, which is only valid when the
             # downstream body is already Anthropic-shaped. Record the inbound wire
             # format so _call_messages_upstream can translate when it is not.
